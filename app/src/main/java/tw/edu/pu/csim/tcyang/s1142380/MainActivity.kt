@@ -3,18 +3,16 @@ package tw.edu.pu.csim.tcyang.s1142380
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -22,16 +20,20 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import androidx.compose.ui.graphics.asAndroidPath
 import tw.edu.pu.csim.tcyang.s1142380.ui.theme.S1142380Theme
 
 // 定義題目資料結構
 data class QuizItem(
-    val title: String,
-    val imageRes: Int
+    val label: String,
+    val chineseName: String
 )
 
 class MainActivity : ComponentActivity() {
@@ -43,7 +45,7 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
-                    AnimalDrawingScreen()
+                    DoodleQuizScreen()
                 }
             }
         }
@@ -51,60 +53,46 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-fun AnimalDrawingScreen() {
-    // 題庫清單（請依據你專案 res/drawable 內的實際圖片名稱調整）
-    val quizList = listOf(
-        QuizItem("幸福魚 (fish)", R.drawable.fish),
-        QuizItem("喜樂羊 (sheep)", R.drawable.sheep)
-    )
+fun DoodleQuizScreen(modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+    var isRecognizing by remember { mutableStateOf(false) }
 
-    // 狀態管理
+    val quizList = remember {
+        listOf(
+            QuizItem("fish", "幸福魚",),
+            QuizItem("sheep", "喜樂羊",),
+            QuizItem("dove", "平安鴿",)
+        )
+    }
     var currentIndex by remember { mutableIntStateOf(0) }
-    var statusMessage by remember { mutableStateOf("請在畫布塗鴉，再按「辨識」") }
 
-    // 塗鴉筆畫路徑紀錄：儲存所有已完成的 Path，以及目前正在繪製的 Path
     val completedPaths = remember { mutableStateListOf<Path>() }
     var currentPath by remember { mutableStateOf<Path?>(null) }
-    // 用於觸發 Canvas 重繪的計數器
     var drawTrigger by remember { mutableIntStateOf(0) }
-
-    val currentQuiz = quizList[currentIndex]
+    var statusMessage by remember { mutableStateOf("請在畫布塗鴉，再按「辨識」") }
 
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxSize()
-            .padding(16.dp),
-        horizontalArrangement = Arrangement.spacedBy(16.dp)
+            .padding(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // ================= 左側欄位：標題、題目與參考圖 =================
+        // 左側題目區（可依第 2-3 題替換為你的 LazyColumn 動物清單）
         Column(
             modifier = Modifier
                 .weight(0.32f)
-                .fillMaxHeight(),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .fillMaxHeight()
+                .background(Color.White)
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Text(
-                text = "動物塗鴉 (蔡岳彤)",
-                fontSize = 20.sp
-            )
-
-            Text(
-                text = "請畫出 ${currentQuiz.title}",
+                text = "請畫出 ${quizList[currentIndex].chineseName} (${quizList[currentIndex].label})",
                 fontSize = 18.sp
-            )
-
-            // 顯示目前題目對應的動物圖示
-            Image(
-                painter = painterResource(id = currentQuiz.imageRes),
-                contentDescription = currentQuiz.title,
-                modifier = Modifier
-                    .size(130.dp)
-                    .clip(CircleShape)
-                    .border(2.dp, Color.Black, CircleShape)
             )
         }
 
-        // 右側：上方控制列 + 下方藍色外框畫布
         Column(
             modifier = Modifier
                 .weight(0.68f)
@@ -117,9 +105,46 @@ fun AnimalDrawingScreen() {
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Button(
+                    enabled = !isRecognizing,
                     onClick = {
-                        // 第五題辨識邏輯預留位置
-                        statusMessage = "正在準備辨識..."
+                        // 第五題：若畫布沒有任何筆畫，提示「請先塗鴉」
+                        if (completedPaths.isEmpty() && currentPath == null) {
+                            statusMessage = "請先塗鴉"
+                            return@Button
+                        }
+
+                        val pathsToRecognize = buildList {
+                            addAll(completedPaths)
+                            currentPath?.let { add(it) }
+                        }
+
+                        val targetLabel = quizList[currentIndex].label // 例如 "fish"、"sheep"、"dove"
+
+                        coroutineScope.launch {
+                            isRecognizing = true
+                            statusMessage = "辨識中..."
+
+                            val predictedLabel = withContext(Dispatchers.Default) {
+                                val sketchBitmap = pathsToRecognize.toSketchBitmap(
+                                    size = 224, // 若模型輸入非 224，請依第一題模板調整
+                                    strokeWidthPx = 18f
+                                )
+                                try {
+                                    recognizeWithAutoDrawModel(context, sketchBitmap)
+                                } finally {
+                                    sketchBitmap.recycle()
+                                }
+                            }
+
+                            statusMessage = if (predictedLabel.isBlank()) {
+                                "辨識失敗，請再試一次"
+                            } else if (predictedLabel.equals(targetLabel, ignoreCase = true)) {
+                                "辨識結果: $predictedLabel，答對了！"
+                            } else {
+                                "辨識結果: $predictedLabel，與題目不符！"
+                            }
+                            isRecognizing = false
+                        }
                     }
                 ) {
                     Text("辨識")
@@ -137,7 +162,7 @@ fun AnimalDrawingScreen() {
                     Text("清除")
                 }
 
-                // 切換下一題按鈕（若第2/3題是透過點擊圖片或按鈕切換題目）
+                // 切換下一題按鈕
                 Button(
                     onClick = {
                         currentIndex = (currentIndex + 1) % quizList.size
@@ -161,7 +186,7 @@ fun AnimalDrawingScreen() {
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Color(0xFFFDF8FF))
-                    .border(3.dp, Color(0xFF3F51B5))
+                    .border(BorderStroke(3.dp, Color(0xFF3F51B5)))
             ) {
                 Canvas(
                     modifier = Modifier
@@ -196,36 +221,95 @@ fun AnimalDrawingScreen() {
                 ) {
                     // 讀取 drawTrigger 確保每次拖曳或清除都會即時重繪
                     val trigger = drawTrigger
-
-                    // 繪製所有已完成筆畫
-                    completedPaths.forEach { path ->
-                        drawPath(
-                            path = path as androidx.compose.ui.graphics.Path,
-                            color = Color.Black,
-                            style = Stroke(
-                                width = 10f,
-                                cap = StrokeCap.Round,
-                                join = StrokeJoin.Round
+                    if (trigger >= 0) {
+                        completedPaths.forEach { path ->
+                            drawPath(
+                                path = path,
+                                color = Color.Black,
+                                style = Stroke(
+                                    width = 10f,
+                                    cap = StrokeCap.Round,
+                                    join = StrokeJoin.Round
+                                )
                             )
-                        )
-                    }
+                        }
 
-                    // 繪製手指正在拖曳中的筆畫
-                    currentPath?.let { path ->
-                        drawPath(
-                            path = path as androidx.compose.ui.graphics.Path,
-                            color = Color.Black,
-                            style = Stroke(
-                                width = 10f,
-                                cap = StrokeCap.Round,
-                                join = StrokeJoin.Round
+                        currentPath?.let { path ->
+                            drawPath(
+                                path = path,
+                                color = Color.Black,
+                                style = Stroke(
+                                    width = 10f,
+                                    cap = StrokeCap.Round,
+                                    join = StrokeJoin.Round
+                                )
                             )
-                        )
+                        }
                     }
                 }
             }
         }
     }
+}
+private fun List<androidx.compose.ui.graphics.Path>.toSketchBitmap(
+    size: Int = 224,
+    paddingPx: Float = 20f,
+    strokeWidthPx: Float = 18f
+): android.graphics.Bitmap {
+    val androidPaths = map { it.asAndroidPath() }
+    val bounds = android.graphics.RectF()
+    val pathBounds = android.graphics.RectF()
+
+    androidPaths.forEachIndexed { index, path ->
+        path.computeBounds(pathBounds, true)
+        if (index == 0) bounds.set(pathBounds) else bounds.union(pathBounds)
+    }
+
+    val bitmap = android.graphics.Bitmap.createBitmap(
+        size,
+        size,
+        android.graphics.Bitmap.Config.ARGB_8888
+    )
+    val canvas = android.graphics.Canvas(bitmap)
+    canvas.drawColor(android.graphics.Color.WHITE)
+
+    if (bounds.width() <= 0f && bounds.height() <= 0f) return bitmap
+
+    val availW = (size - paddingPx * 2f).coerceAtLeast(1f)
+    val availH = (size - paddingPx * 2f).coerceAtLeast(1f)
+    val scale = minOf(
+        availW / bounds.width().coerceAtLeast(1f),
+        availH / bounds.height().coerceAtLeast(1f)
+    )
+
+    val scaledW = bounds.width() * scale
+    val scaledH = bounds.height() * scale
+    val dx = (size - scaledW) / 2f - bounds.left * scale
+    val dy = (size - scaledH) / 2f - bounds.top * scale
+
+    val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.BLACK
+        style = android.graphics.Paint.Style.STROKE
+        strokeWidth = strokeWidthPx
+        strokeCap = android.graphics.Paint.Cap.ROUND
+        strokeJoin = android.graphics.Paint.Join.ROUND
+    }
+
+    canvas.save()
+    canvas.translate(dx, dy)
+    canvas.scale(scale, scale)
+    androidPaths.forEach { canvas.drawPath(it, paint) }
+    canvas.restore()
+
+    return bitmap
+}
+
+private fun recognizeWithAutoDrawModel(
+    context: android.content.Context,
+    bitmap: android.graphics.Bitmap
+): String {
+    // 這裡請接上第一題專案原本的模型推論呼叫（例如 ImageClassifier / TensorFlow Lite 等）
+    return ""
 }
 @Composable
 fun Greeting(name: String, modifier: Modifier = Modifier) {
