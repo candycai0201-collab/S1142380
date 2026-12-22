@@ -1,6 +1,5 @@
 package tw.edu.pu.csim.tcyang.s1142380
 
-
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -25,8 +24,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
-import androidx.compose.material3.Scaffold
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -35,6 +36,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -43,17 +45,23 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import tw.edu.pu.csim.tcyang.s1142380.ui.theme.S1142380Theme
 
+data class AnimalItem(
+    val label: String,
+    val displayName: String,
+    val imageRes: Int
+)
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            S1142380Theme {
-                Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
-                    ExamScreen(
-                        name = "Android",
-                        modifier = Modifier.padding(innerPadding)
-                    )
+            MaterialTheme {
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = MaterialTheme.colorScheme.background
+                ) {
+                    AnimalDoodleScreen()
                 }
             }
         }
@@ -61,36 +69,19 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-fun ExamScreen(modifier: Modifier = Modifier, name: String) {
-    Column(modifier = modifier) {
-        Text( "動物塗鴉(蔡岳彤)" )
-
-        Spacer(modifier = Modifier.height(20.dp))
-
-        Image(
-            painter = painterResource(id = R.drawable.fish),
-            contentDescription = "sheep",
-            modifier = Modifier.size(150.dp)
-        )
-
-        Image(
-            painter = painterResource(id = R.drawable.sheep),
-            contentDescription = "sheep",
-            modifier = Modifier.size(150.dp)
-        )
-
-    }
-}
-@Composable
 fun AnimalDoodleScreen() {
+    // 請依 res/drawable 實際檔名調整（截圖可見 fish、sheep、dove）
+    val animals = remember {
+        listOf(
+            AnimalItem("fish", "幸福魚", R.drawable.fish),
+            AnimalItem("sheep", "喜樂羊", R.drawable.sheep),
+            AnimalItem("dove", "平安鴿", R.drawable.dove)
+        )
+    }
+
+    var selectedAnimal by remember { mutableStateOf<AnimalItem?>(null) }
+    var leftHintText by remember { mutableStateOf("上下捲動，點選動物") }
     var statusText by remember { mutableStateOf("請在畫布塗鴉，再按「辨識」") }
-
-
-    val animalImages = listOf(
-        R.drawable.fish,
-        R.drawable.sheep,
-        R.drawable.dove
-    )
 
     Row(
         modifier = Modifier
@@ -99,7 +90,7 @@ fun AnimalDoodleScreen() {
             .displayCutoutPadding()
             .padding(8.dp)
     ) {
-        // 左側：標題、提示、可上下捲動的動物列表
+        // 左側：標題、動態提示、可上下捲動且可點選的動物列表
         Column(
             modifier = Modifier
                 .weight(0.30f)
@@ -115,9 +106,9 @@ fun AnimalDoodleScreen() {
             )
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = "上下捲動，點選動物",
+                text = leftHintText,
                 fontSize = 15.sp,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
             Spacer(modifier = Modifier.height(8.dp))
@@ -130,14 +121,23 @@ fun AnimalDoodleScreen() {
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                items(animalImages) { imageRes ->
+                items(animals, key = { it.label }) { animal ->
+                    val isSelected = selectedAnimal?.label == animal.label
                     Image(
-                        painter = painterResource(id = imageRes),
-                        contentDescription = "動物圖示",
+                        painter = painterResource(id = animal.imageRes),
+                        contentDescription = animal.displayName,
                         modifier = Modifier
                             .size(110.dp)
+                            .clip(CircleShape)
+                            .border(
+                                width = if (isSelected) 4.dp else 1.dp,
+                                color = if (isSelected) Color(0xFFFF9800) else Color.Transparent,
+                                shape = CircleShape
+                            )
                             .clickable {
-                                // 第三題實作點選事件
+                                selectedAnimal = animal
+                                leftHintText = "請畫出 ${animal.displayName} (${animal.label})"
+                                statusText = "已選擇 ${animal.displayName}，請塗鴉後按「辨識」"
                             }
                     )
                 }
@@ -157,7 +157,7 @@ fun AnimalDoodleScreen() {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Button(onClick = {
-                    // 第四題 / 第五題實作辨識
+                    // 第五題實作辨識
                 }) {
                     Text(text = "辨識", maxLines = 1, softWrap = false)
                 }
@@ -165,7 +165,7 @@ fun AnimalDoodleScreen() {
                 Spacer(modifier = Modifier.width(8.dp))
 
                 Button(onClick = {
-                    // 第四題實作清除
+                    // 第四題實作清除與提示文字
                 }) {
                     Text(text = "清除", maxLines = 1, softWrap = false)
                 }
