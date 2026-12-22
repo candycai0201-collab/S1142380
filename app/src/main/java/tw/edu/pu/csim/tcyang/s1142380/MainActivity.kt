@@ -3,65 +3,47 @@ package tw.edu.pu.csim.tcyang.s1142380
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.displayCutoutPadding
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import tw.edu.pu.csim.tcyang.s1142380.ui.theme.S1142380Theme
 
-data class AnimalItem(
-    val label: String,
-    val displayName: String,
+// 定義題目資料結構
+data class QuizItem(
+    val title: String,
     val imageRes: Int
 )
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
         setContent {
             MaterialTheme {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
-                    AnimalDoodleScreen()
+                    AnimalDrawingScreen()
                 }
             }
         }
@@ -69,130 +51,182 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-fun AnimalDoodleScreen() {
-    // 請依 res/drawable 實際檔名調整（截圖可見 fish、sheep、dove）
-    val animals = remember {
-        listOf(
-            AnimalItem("fish", "幸福魚", R.drawable.fish),
-            AnimalItem("sheep", "喜樂羊", R.drawable.sheep),
-            AnimalItem("dove", "平安鴿", R.drawable.dove)
-        )
-    }
+fun AnimalDrawingScreen() {
+    // 題庫清單（請依據你專案 res/drawable 內的實際圖片名稱調整）
+    val quizList = listOf(
+        QuizItem("幸福魚 (fish)", R.drawable.fish),
+        QuizItem("喜樂羊 (sheep)", R.drawable.sheep)
+    )
 
-    var selectedAnimal by remember { mutableStateOf<AnimalItem?>(null) }
-    var leftHintText by remember { mutableStateOf("上下捲動，點選動物") }
-    var statusText by remember { mutableStateOf("請在畫布塗鴉，再按「辨識」") }
+    // 狀態管理
+    var currentIndex by remember { mutableIntStateOf(0) }
+    var statusMessage by remember { mutableStateOf("請在畫布塗鴉，再按「辨識」") }
+
+    // 塗鴉筆畫路徑紀錄：儲存所有已完成的 Path，以及目前正在繪製的 Path
+    val completedPaths = remember { mutableStateListOf<Path>() }
+    var currentPath by remember { mutableStateOf<Path?>(null) }
+    // 用於觸發 Canvas 重繪的計數器
+    var drawTrigger by remember { mutableIntStateOf(0) }
+
+    val currentQuiz = quizList[currentIndex]
 
     Row(
         modifier = Modifier
             .fillMaxSize()
-            .safeDrawingPadding()
-            .displayCutoutPadding()
-            .padding(8.dp)
+            .padding(16.dp),
+        horizontalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // 左側：標題、動態提示、可上下捲動且可點選的動物列表
+        // ================= 左側欄位：標題、題目與參考圖 =================
         Column(
             modifier = Modifier
-                .weight(0.30f)
-                .fillMaxHeight()
-                .padding(end = 8.dp),
-            horizontalAlignment = Alignment.Start
+                .weight(0.32f)
+                .fillMaxHeight(),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
                 text = "動物塗鴉 (蔡岳彤)",
-                fontSize = 18.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                fontSize = 20.sp
             )
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = leftHintText,
-                fontSize = 15.sp,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-            Spacer(modifier = Modifier.height(8.dp))
 
-            LazyColumn(
+            Text(
+                text = "請畫出 ${currentQuiz.title}",
+                fontSize = 18.sp
+            )
+
+            // 顯示目前題目對應的動物圖示
+            Image(
+                painter = painterResource(id = currentQuiz.imageRes),
+                contentDescription = currentQuiz.title,
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                contentPadding = PaddingValues(vertical = 4.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                items(animals, key = { it.label }) { animal ->
-                    val isSelected = selectedAnimal?.label == animal.label
-                    Image(
-                        painter = painterResource(id = animal.imageRes),
-                        contentDescription = animal.displayName,
-                        modifier = Modifier
-                            .size(110.dp)
-                            .clip(CircleShape)
-                            .border(
-                                width = if (isSelected) 4.dp else 1.dp,
-                                color = if (isSelected) Color(0xFFFF9800) else Color.Transparent,
-                                shape = CircleShape
-                            )
-                            .clickable {
-                                selectedAnimal = animal
-                                leftHintText = "請畫出 ${animal.displayName} (${animal.label})"
-                                statusText = "已選擇 ${animal.displayName}，請塗鴉後按「辨識」"
-                            }
-                    )
-                }
-            }
+                    .size(130.dp)
+                    .clip(CircleShape)
+                    .border(2.dp, Color.Black, CircleShape)
+            )
         }
 
         // 右側：上方控制列 + 下方藍色外框畫布
         Column(
             modifier = Modifier
-                .weight(0.70f)
-                .fillMaxHeight()
+                .weight(0.68f)
+                .fillMaxHeight(),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            // 上方操作列：辨識、清除、切換題目與狀態提示文字
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Button(onClick = {
-                    // 第五題實作辨識
-                }) {
-                    Text(text = "辨識", maxLines = 1, softWrap = false)
+                Button(
+                    onClick = {
+                        // 第五題辨識邏輯預留位置
+                        statusMessage = "正在準備辨識..."
+                    }
+                ) {
+                    Text("辨識")
                 }
 
-                Spacer(modifier = Modifier.width(8.dp))
-
-                Button(onClick = {
-                    // 第四題實作清除與提示文字
-                }) {
-                    Text(text = "清除", maxLines = 1, softWrap = false)
+                // 第四題：按清除按鈕，可清除塗鴉，及出現提示文字
+                Button(
+                    onClick = {
+                        completedPaths.clear()
+                        currentPath = null
+                        drawTrigger++
+                        statusMessage = "已清除塗鴉，請重新繪製"
+                    }
+                ) {
+                    Text("清除")
                 }
 
-                Spacer(modifier = Modifier.width(12.dp))
+                // 切換下一題按鈕（若第2/3題是透過點擊圖片或按鈕切換題目）
+                Button(
+                    onClick = {
+                        currentIndex = (currentIndex + 1) % quizList.size
+                        completedPaths.clear()
+                        currentPath = null
+                        drawTrigger++
+                        statusMessage = "請在畫布塗鴉，再按「辨識」"
+                    }
+                ) {
+                    Text("換題")
+                }
 
                 Text(
-                    text = statusText,
-                    fontSize = 15.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
+                    text = statusMessage,
+                    fontSize = 16.sp
                 )
             }
 
-            Canvas(
+            // 第四題：右方自由塗鴉畫布（藍色外框）
+            Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-                    .border(width = 2.dp, color = Color.Blue)
+                    .fillMaxSize()
+                    .background(Color(0xFFFDF8FF))
+                    .border(3.dp, Color(0xFF3F51B5))
             ) {
-                // 第四題在此繪製塗鴉路徑
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(Unit) {
+                            detectDragGestures(
+                                onDragStart = { offset: Offset ->
+                                    val newPath = Path().apply {
+                                        moveTo(offset.x, offset.y)
+                                    }
+                                    currentPath = newPath
+                                    drawTrigger++
+                                },
+                                onDrag = { change, _ ->
+                                    change.consume()
+                                    currentPath?.lineTo(change.position.x, change.position.y)
+                                    drawTrigger++
+                                },
+                                onDragEnd = {
+                                    currentPath?.let {
+                                        completedPaths.add(it)
+                                    }
+                                    currentPath = null
+                                    drawTrigger++
+                                },
+                                onDragCancel = {
+                                    currentPath = null
+                                    drawTrigger++
+                                }
+                            )
+                        }
+                ) {
+                    // 讀取 drawTrigger 確保每次拖曳或清除都會即時重繪
+                    val trigger = drawTrigger
+
+                    // 繪製所有已完成筆畫
+                    completedPaths.forEach { path ->
+                        drawPath(
+                            path = path as androidx.compose.ui.graphics.Path,
+                            color = Color.Black,
+                            style = Stroke(
+                                width = 10f,
+                                cap = StrokeCap.Round,
+                                join = StrokeJoin.Round
+                            )
+                        )
+                    }
+
+                    // 繪製手指正在拖曳中的筆畫
+                    currentPath?.let { path ->
+                        drawPath(
+                            path = path as androidx.compose.ui.graphics.Path,
+                            color = Color.Black,
+                            style = Stroke(
+                                width = 10f,
+                                cap = StrokeCap.Round,
+                                join = StrokeJoin.Round
+                            )
+                        )
+                    }
+                }
             }
         }
     }
 }
-
 @Composable
 fun Greeting(name: String, modifier: Modifier = Modifier) {
     Text(
